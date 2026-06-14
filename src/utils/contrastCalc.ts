@@ -1,11 +1,28 @@
 import { hexToRgb, RGB } from './colorUtils';
 
+export const toLinear = (c: number): number => {
+  const sRGB = c / 255;
+  return sRGB <= 0.03928 ? sRGB / 12.92 : Math.pow((sRGB + 0.055) / 1.055, 2.4);
+};
+
+export const CHANNEL_WEIGHTS = { r: 0.2126, g: 0.7152, b: 0.0722 } as const;
+export type ChannelKey = 'r' | 'g' | 'b';
+
+export interface ChannelLuminance {
+  r: number;
+  g: number;
+  b: number;
+}
+
+export const relativeLuminanceComponents = ({ r, g, b }: RGB): ChannelLuminance => ({
+  r: CHANNEL_WEIGHTS.r * toLinear(r),
+  g: CHANNEL_WEIGHTS.g * toLinear(g),
+  b: CHANNEL_WEIGHTS.b * toLinear(b),
+});
+
 export const relativeLuminance = ({ r, g, b }: RGB): number => {
-  const toLinear = (c: number) => {
-    const sRGB = c / 255;
-    return sRGB <= 0.03928 ? sRGB / 12.92 : Math.pow((sRGB + 0.055) / 1.055, 2.4);
-  };
-  return 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
+  const comp = relativeLuminanceComponents({ r, g, b });
+  return comp.r + comp.g + comp.b;
 };
 
 export const contrastRatio = (hex1: string, hex2: string): number => {
@@ -100,4 +117,117 @@ export const evaluatePalette = (
     overallScore: Math.round(score * 10) / 10,
     _maxRatio: maxRatio as any,
   } as PaletteContrastReport;
+};
+
+export interface ChannelContribution {
+  channel: ChannelKey;
+  label: string;
+  fgLinear: number;
+  bgLinear: number;
+  fgContrib: number;
+  bgContrib: number;
+  delta: number;
+  deltaPct: number;
+  weight: number;
+}
+
+export interface ChannelAnalysisResult {
+  contributions: ChannelContribution[];
+  weakestChannel: ChannelKey;
+  weakestContribution: ChannelContribution;
+  suggestion: string;
+}
+
+const CHANNEL_LABELS: Record<ChannelKey, string> = {
+  r: '红色通道',
+  g: '绿色通道',
+  b: '蓝色通道',
+};
+
+const CHANNEL_DISPLAY: Record<ChannelKey, string> = {
+  r: 'R',
+  g: 'G',
+  b: 'B',
+};
+
+export const channelDisplay = (k: ChannelKey): string => CHANNEL_DISPLAY[k];
+
+export const analyzeContrastChannels = (
+  hexForeground: string,
+  hexBackground: string,
+): ChannelAnalysisResult => {
+  const fgRgb = hexToRgb(hexForeground);
+  const bgRgb = hexToRgb(hexBackground);
+  const fgComp = relativeLuminanceComponents(fgRgb);
+  const bgComp = relativeLuminanceComponents(bgRgb);
+
+  const totalFgLum = fgComp.r + fgComp.g + fgComp.b;
+  const totalBgLum = bgComp.r + bgComp.g + bgComp.b;
+  const totalDelta = Math.abs(totalFgLum - totalBgLum) || 0.0001;
+
+  const channels: ChannelKey[] = ['r', 'g', 'b'];
+  const contributions: ChannelContribution[] = channels.map((ch) => {
+    const fgLinear = toLinear(fgRgb[ch]);
+    const bgLinear = toLinear(bgRgb[ch]);
+    const fgContrib = fgComp[ch];
+    const bgContrib = bgComp[ch];
+    const delta = Math.abs(fgContrib - bgContrib);
+    const deltaPct = (delta / totalDelta) * 100;
+    return {
+      channel: ch,
+      label: CHANNEL_LABELS[ch],
+      fgLinear,
+      bgLinear,
+      fgContrib,
+      bgContrib,
+      delta,
+      deltaPct,
+      weight: CHANNEL_WEIGHTS[ch],
+    };
+  });
+
+  const sorted = [...contributions].sort((a, b) => a.deltaPct - b.deltaPct);
+  const weakestContribution = sorted[0];
+  const weakestChannel = weakestContribution.channel;
+
+  const fgIsDarker = totalFgLum < totalBgLum;
+  const suggestion = buildSuggestion(weakestChannel, weakestContribution, fgRgb, bgRgb, fgIsDarker);
+
+  return {
+    contributions,
+    weakestChannel,
+    weakestContribution,
+    suggestion,
+  };
+};
+
+const buildSuggestion = (
+  weakest: ChannelKey,
+  contrib: ChannelContribution,
+  fgRgb: RGB,
+  bgRgb: RGB,
+  fgIsDarker: boolean,
+): string => {
+  const label = CHANNEL_LABELS[weakest];
+  const fgVal = fgRgb[weakest];
+  const bgVal = bgRgb[weakest];
+  const gap = Math.abs(fgVal - bgVal);
+
+  if (fgIsDarker) {
+    if (gap < 60) {
+      return `${label}亮度差不足（前景${fgVal} vs 背景${bgVal}）。建议：提高前景色${label}分量（+20~40）或降低背景色${label}分量（-20~40），拉大两色在${label}上的分离度。`;
+    }
+    if (contrib.deltaPct < 15) {
+      return `${label}贡献占比仅${contrib.deltaPct.toFixed(1)}%，对对比度几乎无帮助。建议：优先调整${label}权重最高的G通道或R通道来提升整体亮度差。`;
+    }
+    return `${label}是当前对比度的短板。可尝试将前景色${label}值${fgVal}再提高，或背景色${label}值${bgVal}再降低，以获取更大的亮度跨度。`;
+  } else {
+    if (gap < 60) {
+      return `${label}亮度差不足（前景${fgVal} vs 背景${bgVal}）。建议：降低前景色${label}分量（-20~40）或提高背景色${label}分量（+20~40），拉大两色在${label}上的分离度。`;
+    }
+    if (contrib.deltaPct < 15) {
+      return `${label}贡献占比仅${contrib.deltaPct.toFixed(1)}%，对对比度几乎无帮助。建议：优先调整${label}权重最高的G通道或R通道来提升整体亮度差。`;
+    }
+    return `${label}是当前对比度的短板。可尝试将前景色${label}值${fgVal}再降低，或背景色${label}值${bgVal}再提高，以获取更大的亮度跨度。`;
+  }
 };
