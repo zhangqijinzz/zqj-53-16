@@ -38,10 +38,11 @@ const ChannelBar: React.FC<{
   pct: number;
   isWeakest: boolean;
   weight: number;
-}> = ({ channel, pct, isWeakest, weight }) => (
-  <div className={`flex items-center gap-2 py-1 px-2 rounded ${isWeakest ? 'bg-amber-50 ring-1 ring-amber-200' : ''}`}>
+  showWeakestBadge: boolean;
+}> = ({ channel, pct, isWeakest, weight, showWeakestBadge }) => (
+  <div className={`flex items-center gap-2 py-1 px-2 rounded ${showWeakestBadge && isWeakest ? 'bg-amber-50 ring-1 ring-amber-200' : ''}`}>
     <span
-      className={`w-5 h-5 rounded flex items-center justify-center text-[10px] font-bold text-white shrink-0 ${isWeakest ? 'ring-2 ring-amber-400' : ''}`}
+      className={`w-5 h-5 rounded flex items-center justify-center text-[10px] font-bold text-white shrink-0 ${showWeakestBadge && isWeakest ? 'ring-2 ring-amber-400' : ''}`}
       style={{ backgroundColor: CHANNEL_BAR_COLORS[channel] }}
     >
       {channelDisplay(channel)}
@@ -57,7 +58,7 @@ const ChannelBar: React.FC<{
         />
       </div>
     </div>
-    <div className="text-right shrink-0">
+    <div className="text-right shrink-0 w-16">
       <div className="text-[10px] font-mono font-semibold text-stone-700">
         {pct.toFixed(1)}%
       </div>
@@ -65,7 +66,7 @@ const ChannelBar: React.FC<{
         权重 {weight}
       </div>
     </div>
-    {isWeakest && (
+    {showWeakestBadge && isWeakest && (
       <span className="shrink-0 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-100 text-amber-700">
         <AlertTriangle size={8} />
         短板
@@ -78,39 +79,49 @@ const ChannelAnalysisPanel: React.FC<{
   fg: string;
   bg: string;
   analysis: ChannelAnalysisResult;
-}> = ({ analysis }) => {
-  const maxPct = Math.max(...analysis.contributions.map((c) => c.deltaPct));
+}> = ({ analysis }) => (
+  <div className="mt-2 ml-36 mr-2 mb-2 p-3 bg-canvas-50 rounded-lg border border-canvas-100">
+    <div className="flex items-center gap-2 mb-2">
+      <TrendingUp size={12} className="text-stone-500" />
+      <span className="text-[11px] font-semibold text-stone-700">通道分析 · 亮度差贡献占比</span>
+      {analysis.isAcceptable && (
+        <span className="ml-auto inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-100">
+          已达 AAA
+        </span>
+      )}
+    </div>
 
-  return (
-    <div className="mt-2 ml-36 mr-2 mb-2 p-3 bg-canvas-50 rounded-lg border border-canvas-100">
-      <div className="flex items-center gap-2 mb-2">
-        <TrendingUp size={12} className="text-stone-500" />
-        <span className="text-[11px] font-semibold text-stone-700">通道分析 · 亮度差贡献</span>
-      </div>
+    <div className="space-y-1 mb-3">
+      {analysis.contributions.map((c) => (
+        <ChannelBar
+          key={c.channel}
+          channel={c.channel}
+          pct={c.deltaPct}
+          isWeakest={c.channel === analysis.weakestChannel}
+          weight={c.weight}
+          showWeakestBadge={!analysis.isAcceptable}
+        />
+      ))}
+    </div>
 
-      <div className="space-y-1 mb-3">
-        {analysis.contributions.map((c) => (
-          <ChannelBar
-            key={c.channel}
-            channel={c.channel}
-            pct={(c.deltaPct / maxPct) * 100}
-            isWeakest={c.channel === analysis.weakestChannel}
-            weight={c.weight}
-          />
-        ))}
-      </div>
-
-      <div className="p-2 rounded bg-white border border-canvas-100">
-        <div className="flex items-start gap-1.5">
+    <div className={`p-2 rounded border ${
+      analysis.isAcceptable
+        ? 'bg-emerald-50/50 border-emerald-100'
+        : 'bg-white border-canvas-100'
+    }`}>
+      <div className="flex items-start gap-1.5">
+        {analysis.isAcceptable ? (
+          <CheckCircle2 size={12} className="text-emerald-500 mt-0.5 shrink-0" />
+        ) : (
           <AlertTriangle size={12} className="text-amber-500 mt-0.5 shrink-0" />
-          <div className="text-[11px] text-stone-600 leading-relaxed">
-            {analysis.suggestion}
-          </div>
+        )}
+        <div className="text-[11px] text-stone-600 leading-relaxed">
+          {analysis.suggestion}
         </div>
       </div>
     </div>
-  );
-};
+  </div>
+);
 
 interface ContrastRowProps {
   label: string;

@@ -136,6 +136,7 @@ export interface ChannelAnalysisResult {
   weakestChannel: ChannelKey;
   weakestContribution: ChannelContribution;
   suggestion: string;
+  isAcceptable: boolean;
 }
 
 const CHANNEL_LABELS: Record<ChannelKey, string> = {
@@ -164,6 +165,8 @@ export const analyzeContrastChannels = (
   const totalFgLum = fgComp.r + fgComp.g + fgComp.b;
   const totalBgLum = bgComp.r + bgComp.g + bgComp.b;
   const totalDelta = Math.abs(totalFgLum - totalBgLum) || 0.0001;
+  const ratio = contrastRatio(hexForeground, hexBackground);
+  const isAcceptable = ratio >= 7;
 
   const channels: ChannelKey[] = ['r', 'g', 'b'];
   const contributions: ChannelContribution[] = channels.map((ch) => {
@@ -191,15 +194,18 @@ export const analyzeContrastChannels = (
   const weakestChannel = weakestContribution.channel;
 
   const fgIsDarker = totalFgLum < totalBgLum;
-  const suggestion = buildSuggestion(weakestChannel, weakestContribution, fgRgb, bgRgb, fgIsDarker);
+  const suggestion = buildSuggestion(weakestChannel, weakestContribution, fgRgb, bgRgb, fgIsDarker, isAcceptable);
 
   return {
     contributions,
     weakestChannel,
     weakestContribution,
     suggestion,
+    isAcceptable,
   };
 };
+
+const TOP_CHANNELS_HINT = '绿色通道（权重 0.7152）或红色通道（权重 0.2126）';
 
 const buildSuggestion = (
   weakest: ChannelKey,
@@ -207,27 +213,35 @@ const buildSuggestion = (
   fgRgb: RGB,
   bgRgb: RGB,
   fgIsDarker: boolean,
+  isAcceptable: boolean,
 ): string => {
   const label = CHANNEL_LABELS[weakest];
   const fgVal = fgRgb[weakest];
   const bgVal = bgRgb[weakest];
   const gap = Math.abs(fgVal - bgVal);
 
+  if (isAcceptable) {
+    if (contrib.deltaPct < 15) {
+      return `当前对比度已达 AAA（7:1），整体表现优秀。${label}贡献占比仅 ${contrib.deltaPct.toFixed(1)}%，主要由 ${TOP_CHANNELS_HINT} 支撑。若需微调，可继续放大 ${TOP_CHANNELS_HINT} 的亮度差以巩固优势。`;
+    }
+    return `当前对比度已达 AAA（7:1），整体表现优秀。${label}贡献相对较少（${contrib.deltaPct.toFixed(1)}%），属于均衡分布下的正常短板，无需刻意调整。`;
+  }
+
   if (fgIsDarker) {
     if (gap < 60) {
-      return `${label}亮度差不足（前景${fgVal} vs 背景${bgVal}）。建议：提高前景色${label}分量（+20~40）或降低背景色${label}分量（-20~40），拉大两色在${label}上的分离度。`;
+      return `${label}亮度差不足（前景 ${fgVal} vs 背景 ${bgVal}）。建议：提高前景色 ${label} 分量（+20~40）或降低背景色 ${label} 分量（-20~40），拉大两色在该通道上的分离度。`;
     }
     if (contrib.deltaPct < 15) {
-      return `${label}贡献占比仅${contrib.deltaPct.toFixed(1)}%，对对比度几乎无帮助。建议：优先调整${label}权重最高的G通道或R通道来提升整体亮度差。`;
+      return `${label}贡献占比仅 ${contrib.deltaPct.toFixed(1)}%，对对比度几乎无帮助。建议：优先调整 ${TOP_CHANNELS_HINT} 来快速提升整体亮度差，效果最显著。`;
     }
-    return `${label}是当前对比度的短板。可尝试将前景色${label}值${fgVal}再提高，或背景色${label}值${bgVal}再降低，以获取更大的亮度跨度。`;
+    return `${label}是当前对比度的短板（贡献 ${contrib.deltaPct.toFixed(1)}%）。可尝试将前景色 ${label} 值 ${fgVal} 再提高，或背景色 ${label} 值 ${bgVal} 再降低，以获取更大的亮度跨度。`;
   } else {
     if (gap < 60) {
-      return `${label}亮度差不足（前景${fgVal} vs 背景${bgVal}）。建议：降低前景色${label}分量（-20~40）或提高背景色${label}分量（+20~40），拉大两色在${label}上的分离度。`;
+      return `${label}亮度差不足（前景 ${fgVal} vs 背景 ${bgVal}）。建议：降低前景色 ${label} 分量（-20~40）或提高背景色 ${label} 分量（+20~40），拉大两色在该通道上的分离度。`;
     }
     if (contrib.deltaPct < 15) {
-      return `${label}贡献占比仅${contrib.deltaPct.toFixed(1)}%，对对比度几乎无帮助。建议：优先调整${label}权重最高的G通道或R通道来提升整体亮度差。`;
+      return `${label}贡献占比仅 ${contrib.deltaPct.toFixed(1)}%，对对比度几乎无帮助。建议：优先调整 ${TOP_CHANNELS_HINT} 来快速提升整体亮度差，效果最显著。`;
     }
-    return `${label}是当前对比度的短板。可尝试将前景色${label}值${fgVal}再降低，或背景色${label}值${bgVal}再提高，以获取更大的亮度跨度。`;
+    return `${label}是当前对比度的短板（贡献 ${contrib.deltaPct.toFixed(1)}%）。可尝试将前景色 ${label} 值 ${fgVal} 再降低，或背景色 ${label} 值 ${bgVal} 再提高，以获取更大的亮度跨度。`;
   }
 };
